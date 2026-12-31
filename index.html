@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bindu Scanner</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<style>
+body{margin:0;font:18px system-ui,sans-serif;text-align:center;background:#fff;color:#222}
+header{background:#e10a19;color:#fff;padding:8px;display:flex;justify-content:space-between;align-items:center}
+header img{height:40px;background:#fff;border-radius:8px}
+section{padding:12px}[hidden]{display:none!important}
+input,button{font:inherit;padding:12px;margin:5px;border-radius:8px;border:1px solid #aaa;max-width:90%}
+button{background:#e10a19;color:#fff;border:0}
+#cam{max-width:420px;margin:auto}
+#result img{width:100%;max-height:65vh;object-fit:contain}
+#result p{font-size:14px;margin:4px}#result b{font-size:30px;color:#e10a19}
+label{display:block;margin:14px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head><body>
+<header><img src="icon-192.png" alt="Bindu"><span id="who"></span><button id="out" hidden>Logout</button></header>
+<section id="login"><input id="email" placeholder="user1@bindu.com" type="email"><br><input id="pw" type="password" placeholder="Password"><br><button id="in">Login</button></section>
+<section id="start" hidden><button id="go" style="font-size:32px;padding:30px">▶ Start</button></section>
+<section id="main" hidden>
+  <input id="code" placeholder="Scan / type AWB, Order ID, ASIN"><br>
+  <button id="camBtn">📷 Camera</button>
+  <div id="cam"></div><div id="result"></div>
+  <div id="admin" hidden><hr>
+    <label>Product Excel<br><input type="file" id="xl" accept=".xlsx"></label>
+    <label>Invoice PDFs<br><input type="file" id="pdf" accept=".pdf" multiple></label>
+    <h3>User names</h3><div id="names"></div>
+  </div>
+</section>
+<p id="msg"></p>
+<script type="module" src="app.js"></script>
+</body></html>
