@@ -5,9 +5,8 @@ const A=await import(F+'auth.js'), D=await import(F+'firestore.js');
 const app=initializeApp(cfg), auth=A.getAuth(app);
 const db=D.initializeFirestore(app,{localCache:D.persistentLocalCache({tabManager:D.persistentMultipleTabManager()})});
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
-let products={}, orders={}, stops=[], audio, cam, last='', lastAt=0;
+let products={}, stops=[], audio, stream, worker, last='', lastAt=0;
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 $('in').onclick=()=>A.signInWithEmailAndPassword(auth,$('email').value.trim(),$('pw').value).catch(e=>say('Login failed: '+e.code));
 $('out').onclick=()=>A.signOut(auth).then(()=>location.reload());
@@ -21,7 +20,6 @@ A.onAuthStateChanged(auth,u=>{
   stops.forEach(s=>s());
   stops=[
     D.onSnapshot(D.collection(db,'products'),s=>{products={};s.forEach(d=>products[d.id]=d.data())},fail),
-    D.onSnapshot(D.query(D.collection(db,'orders'),D.where('t','>',Date.now()-10*864e5)),s=>{orders={};s.forEach(d=>orders[d.id]=d.data())},fail),
     D.onSnapshot(D.collection(db,'users'),s=>{
       $('names').replaceChildren();
       s.forEach(d=>{
@@ -40,7 +38,7 @@ $('go').onclick=()=>{
   audio=new AudioContext();
   const s=new SpeechSynthesisUtterance('बिंदु स्टोर में आपका स्वागत है, कोई भी प्रोडक्ट स्कैन करने पर प्रोडक्ट इमेज देखें');
   s.lang='hi-IN'; speechSynthesis.speak(s);
-  $('start').hidden=true; $('main').hidden=false; $('code').focus();
+  $('start').hidden=true; $('main').hidden=false; startCam();
 };
 
 function beep(ok){
@@ -49,29 +47,60 @@ function beep(ok){
     o.type=ok?'sine':'square'; o.frequency.value=f; o.connect(audio.destination); o.start(t); o.stop(t+.14);
   });
 }
-function show(code){
-  code=code.trim(); if(!code) return;
-  if(code===last && Date.now()-lastAt<3000) return;
-  last=code; lastAt=Date.now();
-  const order=orders[code]||Object.values(orders).find(o=>o.orderId===code);
-  const items=order?order.items:(products[code.toUpperCase()]?[{asin:code.toUpperCase()}]:[]);
-  const ok=items.length>0 && items.every(i=>products[i.asin]);
-  beep(ok); $('result').replaceChildren();
+function show(asins){
+  const key=asins.join();
+  if(key===last && Date.now()-lastAt<4000){lastAt=Date.now();return}
+  last=key; lastAt=Date.now();
+  const ok=asins.every(a=>products[a]);
+  beep(ok); $('result').replaceChildren(); say('');
   const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;$('result').append(e);return e};
-  if(!items.length) add('b','❌ Not found: '+code);
-  for(const i of items){
-    const p=products[i.asin];
-    if(!p){add('b','❌ Product missing: '+i.asin);continue}
-    add('img','').src=p.img;
-    if(i.qty) add('b','Qty '+i.qty);
-    add('p',p.name);
+  for(const a of asins){
+    const p=products[a];
+    if(!p){add('b','❌ Not found: '+a);continue}
+    add('img','').src=p.img; add('p',p.name);
+  }
+  $('result').scrollIntoView();
+}
+$('code').onkeydown=e=>{if(e.key==='Enter'&&e.target.value.trim()){last='';show([e.target.value.trim().toUpperCase()]);e.target.value=''}};
+
+// treat look-alike characters as the same, then match only against known ASINs
+const norm=s=>s.toUpperCase().replace(/[OQD]/g,'0').replace(/[IL]/g,'1').replace(/Z/g,'2').replace(/S/g,'5').replace(/B/g,'8').replace(/[^A-Z0-9]/g,'');
+function find(text){
+  const t=norm(text), hits={};
+  for(const a of Object.keys(products)) if(t.includes(norm(a))) (hits[norm(a)]??=[]).push(a);
+  return Object.values(hits).filter(x=>x.length===1).map(x=>x[0]);
+}
+async function startCam(){
+  $('cam').hidden=false;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920}}});
+    $('video').srcObject=stream; await $('video').play();
+    say('Loading reader...');
+    worker??=await Tesseract.createWorker('eng');
+    await worker.setParameters({tessedit_pageseg_mode:'6'});
+    say('Put the ASIN line inside the green box');
+    loop(stream);
+  }catch(x){say('Camera: '+x.message)}
+}
+async function loop(mine){
+  const v=$('video'), c=document.createElement('canvas');
+  let missAt=Date.now();
+  while(stream===mine){
+    const w=v.videoWidth*.9, h=v.videoHeight*.3;
+    c.width=Math.min(w,1100); c.height=h*c.width/w;
+    const g=c.getContext('2d'); g.filter='grayscale(1) contrast(1.4)';
+    g.drawImage(v,v.videoWidth*.05,v.videoHeight*.35,w,h,0,0,c.width,c.height);
+    const text=(await worker.recognize(c)).data.text, found=find(text);
+    if(found.length){show(found);missAt=Date.now()}
+    else if(/B0[A-Z0-9]{8}/.test(text) && Date.now()-missAt>3000){
+      beep(false); say('Not matched. Check the product is in Excel, or hold steady.'); missAt=Date.now();
+    }
+    await new Promise(r=>setTimeout(r,50));
   }
 }
-$('code').onkeydown=e=>{if(e.key==='Enter'){show(e.target.value);e.target.value=''}};
-$('camBtn').onclick=async()=>{
-  if(cam){await cam.stop();cam=null;return}
-  cam=new Html5Qrcode('cam',{experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
-  cam.start({facingMode:'environment'},{fps:15,qrbox:{width:300,height:140}},show).catch(e=>{cam=null;say('Camera: '+e)});
+$('camBtn').onclick=()=>{
+  if(!stream) return startCam();
+  stream.getTracks().forEach(t=>t.stop()); stream=null; $('cam').hidden=true;
 };
 
 // Excel: pictures may be "Place in cell" or "Place over cells"
@@ -128,37 +157,3 @@ $('xl').onchange=async e=>{
   e.target.value='';
 };
 
-async function barcode(page){
-  const vp=page.getViewport({scale:3}), c=document.createElement('canvas');
-  c.width=vp.width; c.height=vp.height;
-  await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
-  const top=document.createElement('canvas'); top.width=c.width/2; top.height=c.height*.18;
-  top.getContext('2d').drawImage(c,0,0);
-  try{
-    const bmp=new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(top)));
-    return new ZXing.MultiFormatReader().decode(bmp,new Map([[ZXing.DecodeHintType.TRY_HARDER,true]])).getText();
-  }catch{return null}
-}
-$('pdf').onchange=async e=>{
-  let done=0; const bad=[];
-  for(const f of e.target.files){
-    try{
-      say('Reading '+f.name);
-      const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
-      let awb=null, saved=0;
-      for(let n=1;n<=doc.numPages;n++){
-        const page=await doc.getPage(n);
-        const text=(await page.getTextContent()).items.map(i=>i.str).join(' ');
-        const items=[...text.matchAll(/(B0[A-Z0-9]{8})[^]{0,80}?[\d,]+\.\d\d\s+(\d+)\s+\D{0,3}[\d,]+\.\d\d/g)].map(m=>({asin:m[1],qty:+m[2]}));
-        if(!items.length){awb=await barcode(page)||awb;continue}
-        const orderId=text.match(/\d{3}-\d{7}-\d{7}/)?.[0]||'';
-        if(!awb) continue;
-        await D.setDoc(D.doc(db,'orders',awb),{orderId,items,t:Date.now()});
-        awb=null; saved++; done++;
-      }
-      if(!saved) bad.push(f.name);
-    }catch(x){bad.push(f.name+' ('+x.message+')')}
-  }
-  say(`Saved ${done} orders.`+(bad.length?' Failed: '+bad.join(', '):''));
-  e.target.value='';
-};
